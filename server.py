@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """COACHING LAB web server."""
-import os, json, urllib.request, urllib.error, tempfile, subprocess, shutil, re, sys, threading, uuid, hmac, base64, time
+import os, json, urllib.request, urllib.error, tempfile, subprocess, shutil, re, sys, threading, uuid, time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -47,7 +47,6 @@ def transcribe(key,model,filename,raw):
             lines.extend(x.strip() for x in re.split(r'(?<=[.!?。！？])\s+|\n+',text) if x.strip())
         return {'text':'\n'.join(lines),'note':'3분 단위 근사 구간입니다. 개별 발화의 정확한 시각이나 화자는 보장하지 않습니다. 원음과 대조하세요.'}
 KEY=os.environ.get('OPENAI_API_KEY','')
-PASSWORD=os.environ.get('APP_PASSWORD','')
 MODEL=os.environ.get('OPENAI_MODEL','gpt-4.1-mini')
 TRANSCRIBE_MODEL=os.environ.get('TRANSCRIBE_MODEL','gpt-transcribe')
 ORIGIN=os.environ.get('RENDER_EXTERNAL_URL','').rstrip('/')
@@ -56,32 +55,26 @@ BUSY=threading.BoundedSemaphore(1)
 QUOTA=deque()
 LOCK=threading.Lock()
 LIMIT=int(os.environ.get('DAILY_REQUEST_LIMIT','20'))
-READY=bool(KEY) and len(PASSWORD)>=16 and PASSWORD.isascii()
+READY=bool(KEY)
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
-    def send(self,status,body,ctype='application/json; charset=utf-8',auth=False):
+    def send(self,status,body,ctype='application/json; charset=utf-8'):
         if isinstance(body,dict): body=json.dumps(body,ensure_ascii=False).encode()
         self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(body))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','no-referrer')
-        if auth: self.send_header('WWW-Authenticate','Basic realm="COACHING LAB", charset="UTF-8"')
         self.end_headers()
         try: self.wfile.write(body)
         except (BrokenPipeError,ConnectionResetError): pass
-    def authorized(self):
-        expected='Basic '+base64.b64encode(('teacher:'+PASSWORD).encode()).decode()
-        return READY and hmac.compare_digest(self.headers.get('Authorization','').encode(),expected.encode())
     def do_GET(self):
         path=urlsplit(self.path).path.rstrip('/') or '/'
         if path=='/health': return self.send(200,{'ok':True,'ffmpeg':bool(shutil.which('ffmpeg')),'configured':READY})
         if not READY:
-            if path in ('/','/index.html'): return self.send(200,'<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>COACHING LAB</title><main style="max-width:650px;margin:80px auto;padding:24px;font-family:sans-serif"><h1>COACHING LAB</h1><p>서버가 준비되었습니다. 관리자가 Render 환경 변수에 OPENAI_API_KEY와 16자 이상 APP_PASSWORD를 설정하면 분석기를 이용할 수 있습니다.</p><p>설정 전에는 수업 자료를 받지 않습니다.</p></main></html>'.encode(),'text/html; charset=utf-8')
+            if path in ('/','/index.html'): return self.send(200,'<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>COACHING LAB</title><main style="max-width:650px;margin:80px auto;padding:24px;font-family:sans-serif"><h1>COACHING LAB</h1><p>서버가 준비되었습니다. 관리자가 Render 환경 변수에 OPENAI_API_KEY를 설정하면 분석기를 이용할 수 있습니다.</p><p>설정 전에는 수업 자료를 받지 않습니다.</p></main></html>'.encode(),'text/html; charset=utf-8')
             return self.send(404,{'error':'not found'})
-        if not self.authorized(): return self.send(401,{'error':'로그인 필요'},auth=True)
         if path in ('/','/index.html'): return self.send(200,(ROOT/'index.html').read_bytes(),'text/html; charset=utf-8')
         if path=='/favicon.ico': return self.send(204,b'','image/x-icon')
         self.send(404,{'error':'not found','message':'COACHING LAB 메인 페이지(/)로 접속해 주세요.'})
     def do_POST(self):
         if not READY: return self.send(503,{'error':'관리자 설정 필요'})
-        if not self.authorized(): return self.send(401,{'error':'로그인 필요'},auth=True)
         if self.headers.get('X-Coaching-Request')!='1' or (ORIGIN and self.headers.get('Origin')!=ORIGIN): return self.send(403,{'error':'허용된 사이트에서만 요청하세요.'})
         if self.path not in ('/analyze','/transcribe'): return self.send(404,{'error':'not found'})
         try: length=int(self.headers.get('Content-Length','0'))
