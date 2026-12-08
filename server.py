@@ -4,7 +4,7 @@ import os, json, urllib.request, urllib.error, tempfile, subprocess, shutil, re,
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 ROOT=Path(__file__).resolve().parent
 MAX_AUDIO=120*1024*1024
 API='https://api.openai.com/v1/'
@@ -70,13 +70,15 @@ class Handler(BaseHTTPRequestHandler):
         expected='Basic '+base64.b64encode(('teacher:'+PASSWORD).encode()).decode()
         return READY and hmac.compare_digest(self.headers.get('Authorization','').encode(),expected.encode())
     def do_GET(self):
-        if self.path=='/health': return self.send(200,{'ok':True,'ffmpeg':bool(shutil.which('ffmpeg')),'configured':READY})
+        path=urlsplit(self.path).path.rstrip('/') or '/'
+        if path=='/health': return self.send(200,{'ok':True,'ffmpeg':bool(shutil.which('ffmpeg')),'configured':READY})
         if not READY:
-            if self.path=='/': return self.send(200,'<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>COACHING LAB</title><main style="max-width:650px;margin:80px auto;padding:24px;font-family:sans-serif"><h1>COACHING LAB</h1><p>서버가 준비되었습니다. 관리자가 Render 환경 변수에 OPENAI_API_KEY와 16자 이상 APP_PASSWORD를 설정하면 분석기를 이용할 수 있습니다.</p><p>설정 전에는 수업 자료를 받지 않습니다.</p></main></html>'.encode(),'text/html; charset=utf-8')
+            if path in ('/','/index.html'): return self.send(200,'<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>COACHING LAB</title><main style="max-width:650px;margin:80px auto;padding:24px;font-family:sans-serif"><h1>COACHING LAB</h1><p>서버가 준비되었습니다. 관리자가 Render 환경 변수에 OPENAI_API_KEY와 16자 이상 APP_PASSWORD를 설정하면 분석기를 이용할 수 있습니다.</p><p>설정 전에는 수업 자료를 받지 않습니다.</p></main></html>'.encode(),'text/html; charset=utf-8')
             return self.send(404,{'error':'not found'})
         if not self.authorized(): return self.send(401,{'error':'로그인 필요'},auth=True)
-        if self.path=='/': return self.send(200,(ROOT/'index.html').read_bytes(),'text/html; charset=utf-8')
-        self.send(404,{'error':'not found'})
+        if path in ('/','/index.html'): return self.send(200,(ROOT/'index.html').read_bytes(),'text/html; charset=utf-8')
+        if path=='/favicon.ico': return self.send(204,b'','image/x-icon')
+        self.send(404,{'error':'not found','message':'COACHING LAB 메인 페이지(/)로 접속해 주세요.'})
     def do_POST(self):
         if not READY: return self.send(503,{'error':'관리자 설정 필요'})
         if not self.authorized(): return self.send(401,{'error':'로그인 필요'},auth=True)
