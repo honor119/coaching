@@ -64,7 +64,6 @@ SCHEMA['required']=list(SCHEMA['properties'])
 MODES={
     'general':('gpt-6.1-terra','medium',12000),
     'deep':('gpt-6.2-sol','high',22000),
-    'research':('gpt-6.2-astra','high',28000),
 }
 def analyze(key,mode,prompt,max_tokens=None,diagnostic=False):
     model,effort,cap=MODES[mode]

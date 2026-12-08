@@ -1,6 +1,6 @@
 # COACHING LAB 2.0 — 텍스트 녹취록 전용
 
-모드: 일반 gpt-6.1-terra / medium, 기본 심층 gpt-6.2-sol / high, 전문 연구 gpt-6.2-astra / high. 서버에서 허용 목록으로 모델을 고정하며 외부에서 임의 모델명 지정 불가. 이전 OPENAI_MODEL 환경 변수는 모델 선택에 사용하지 않습니다. 출력 및 추론 토큰 상한은 각각 12,000 / 22,000 / 28,000. 모델별 비용과 지연이 다릅니다. 실제 응답 모델 및 토큰 사용량은 보고서에 표시합니다.
+모드: 일반 gpt-6.1-terra / medium, 기본 심층 gpt-6.2-sol / high. 서버에서 허용 목록으로 모델을 고정하며 외부에서 임의 모델명 지정 불가. 이전 OPENAI_MODEL 환경 변수는 모델 선택에 사용하지 않습니다. 출력 및 추론 토큰 상한은 각각 12,000 / 22,000. 모델별 비용과 지연이 다릅니다. 실제 응답 모델 및 토큰 사용량은 보고서에 표시합니다.
 
 6개 역량 영역별 1~5점 루브릭(0.5점 단위, 보류 가능), COACHING 8단계(Clarify, Organize, Act, Check, Harvest, Involvement, Noticing, Gathering), 3F(Feed Up, Feedback, Feed Forward), 수업 흐름, 기존/대안 발문, 자체 점검 결론. 근거 줄 번호 및 원문 대조, PDF 인쇄, JSON/CSV/HTML 저장. 자체 검토는 독립 평가자 검증이 아닙니다. 이전 JSON 보고서도 불러올 수 있으며 없는 추가 영역은 보류로 표시합니다.
 
