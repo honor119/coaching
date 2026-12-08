@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """COACHING LAB web server."""
-import os, json, urllib.request, urllib.error, tempfile, subprocess, shutil, re, sys, threading, uuid, time
+import os, json, urllib.request, urllib.error, re, threading, time
 from collections import deque
 from datetime import datetime, timezone
 from socket import timeout as SocketTimeout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 ROOT=Path(__file__).resolve().parent
-MAX_AUDIO=120*1024*1024
 API='https://api.openai.com/v1/'
 class ApiError(Exception):
     def __init__(self,status,code,public):
@@ -58,33 +57,8 @@ def analyze(key,model,prompt,max_tokens=12000):
     if r.get('status')!='completed' or not parts:
         raise ApiError(502,'incomplete_output','AI가 분석 결과를 완성하지 못했습니다. 녹취록을 짧게 나누어 다시 시도해 주세요.')
     return json.loads(''.join(parts))
-def transcribe_one(key,path,model):
-    boundary='coach'+uuid.uuid4().hex
-    data=(f'--{boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n{model}\r\n--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio{path.suffix}"\r\nContent-Type: application/octet-stream\r\n\r\n').encode()+path.read_bytes()+f'\r\n--{boundary}--\r\n'.encode()
-    return call_api('audio/transcriptions',key,data,'multipart/form-data; boundary='+boundary)['text']
-def stamp(t): return f'{t//3600:02d}:{(t%3600)//60:02d}:{t%60:02d}'
-def transcribe(key,model,filename,raw):
-    ext=Path(filename).suffix.lower()
-    if ext not in ('.mp3','.m4a','.wav','.mp4','.webm','.ogg','.flac','.mpeg','.mpga'): raise ValueError('지원하지 않는 음성 형식입니다.')
-    with tempfile.TemporaryDirectory() as d:
-        p=Path(d)/('input'+ext); p.write_bytes(raw)
-        probe=subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',str(p)],capture_output=True,text=True,timeout=30)
-        try: duration=float(probe.stdout.strip())
-        except ValueError: raise ValueError('음성 길이를 확인할 수 없습니다.')
-        if not 0 < duration <= 7200: raise ValueError('최대 120분 음성만 지원합니다.')
-        proc=subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-i',str(p),'-vn','-ac','1','-ar','16000','-c:a','libmp3lame','-b:a','48k','-f','segment','-segment_time','180','-reset_timestamps','1',str(Path(d)/'part%04d.mp3')],capture_output=True,timeout=240)
-        chunks=sorted(Path(d).glob('part*.mp3'))
-        if proc.returncode or not chunks: raise RuntimeError('음성 변환 실패')
-        if len(chunks)>41: raise ValueError('음성 구간이 너무 많습니다.')
-        lines=[]
-        for i,part in enumerate(chunks):
-            text=transcribe_one(key,part,model)
-            lines.append(f'[약 {stamp(i*180)}부터 3분 구간]')
-            lines.extend(x.strip() for x in re.split(r'(?<=[.!?。！？])\s+|\n+',text) if x.strip())
-        return {'text':'\n'.join(lines),'note':'3분 단위 근사 구간입니다. 개별 발화의 정확한 시각이나 화자는 보장하지 않습니다. 원음과 대조하세요.'}
 KEY=os.environ.get('OPENAI_API_KEY','').strip()
 MODEL=os.environ.get('OPENAI_MODEL','gpt-4.1-mini').strip() or 'gpt-4.1-mini'
-TRANSCRIBE_MODEL=os.environ.get('TRANSCRIBE_MODEL','gpt-transcribe').strip() or 'gpt-transcribe'
 ORIGIN=os.environ.get('RENDER_EXTERNAL_URL','').rstrip('/')
 PORT=int(os.environ.get('PORT','10000'))
 BUSY=threading.BoundedSemaphore(1)
@@ -102,7 +76,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError): pass
     def do_GET(self):
         path=urlsplit(self.path).path.rstrip('/') or '/'
-        if path=='/health': return self.send(200,{'ok':True,'ffmpeg':bool(shutil.which('ffmpeg')),'configured':READY})
+        if path=='/health': return self.send(200,{'ok':True,'text_only':True,'configured':READY})
         if not READY:
             if path in ('/','/index.html'): return self.send(200,'<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>COACHING LAB</title><main style="max-width:650px;margin:80px auto;padding:24px;font-family:sans-serif"><h1>COACHING LAB</h1><p>서버가 준비되었습니다. 관리자가 Render 환경 변수에 OPENAI_API_KEY를 설정하면 분석기를 이용할 수 있습니다.</p><p>설정 전에는 수업 자료를 받지 않습니다.</p></main></html>'.encode(),'text/html; charset=utf-8')
             return self.send(404,{'error':'not found'})
@@ -112,10 +86,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not READY: return self.send(503,{'error':'관리자 설정 필요'})
         if self.headers.get('X-Coaching-Request')!='1' or (ORIGIN and self.headers.get('Origin')!=ORIGIN): return self.send(403,{'error':'허용된 사이트에서만 요청하세요.'})
-        if self.path not in ('/analyze','/transcribe'): return self.send(404,{'error':'not found'})
+        if self.path!='/analyze': return self.send(404,{'error':'텍스트 분석만 지원합니다.'})
+        if self.headers.get('Content-Type','').split(';')[0].strip().lower()!='application/json': return self.send(415,{'error':'텍스트 JSON 요청만 지원합니다.'})
         try: length=int(self.headers.get('Content-Length','0'))
         except ValueError: length=0
-        cap=2*1024*1024 if self.path=='/analyze' else MAX_AUDIO
+        cap=2*1024*1024
         if not 0<length<=cap: return self.send(413,{'error':'입력 크기 제한을 초과했습니다.'})
         if not BUSY.acquire(blocking=False): return self.send(429,{'error':'다른 분석이 진행 중입니다. 나중에 다시 시도하세요.'})
         try:
@@ -127,14 +102,13 @@ class Handler(BaseHTTPRequestHandler):
             self.connection.settimeout(180)
             raw=self.rfile.read(length)
             if len(raw)!=length: raise ValueError('파일 전송이 완료되지 않았습니다.')
-            if self.path=='/analyze':
-                data=json.loads(raw); prompt=data.get('prompt','')
-                if not isinstance(prompt,str) or not 15<len(prompt)<=500000: raise ValueError('녹취록 길이를 확인하세요.')
-                return self.send(200,analyze(KEY,MODEL,prompt))
-            return self.send(200,transcribe(KEY,TRANSCRIBE_MODEL,unquote(self.headers.get('X-Filename','audio.mp3')),raw))
+            data=json.loads(raw)
+            if not isinstance(data,dict): raise ValueError('텍스트 JSON 요청만 지원합니다.')
+            prompt=data.get('prompt','')
+            if not isinstance(prompt,str) or not 15<len(prompt)<=500000: raise ValueError('녹취록 길이를 확인하세요.')
+            return self.send(200,analyze(KEY,MODEL,prompt))
         except ApiError as e: self.send(502,{'error':str(e),'api_status':e.status,'api_code':e.code})
         except ValueError as e: self.send(400,{'error':'입력 자료 또는 분석 결과의 형식을 확인해 주세요.'})
-        except subprocess.TimeoutExpired: self.send(504,{'error':'음성 처리 시간이 초과되었습니다. 파일을 짧게 나누어 주세요.'})
         except Exception as e:
             print('COACHING internal error: '+type(e).__name__,flush=True)
             self.send(502,{'error':'서버 처리 오류가 발생했습니다. 관리자에게 문의해 주세요.'})
